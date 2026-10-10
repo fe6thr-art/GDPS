@@ -1,0 +1,6 @@
+{
+  "name": "Google Drive Picker & Test Bench",
+  "description": "A reusable Google Drive folder picker and file browser component with RTL Hebrew interface and an interactive test bench.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
