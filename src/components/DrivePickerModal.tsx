@@ -36,9 +36,16 @@ import {
 } from '../services/googleDriveSheets';
 import {
   COLOR_BRAND_YELLOW,
+  COLOR_ACTION_BLUE,
   AUTO_REFRESH_COOLDOWN_MS,
   MIN_BLUR_DURATION_MS,
+  SCROLLBAR_TRACK_WIDTH_PX,
+  SCROLLBAR_THUMB_WIDTH_PX,
+  SCROLLBAR_THUMB_MIN_HEIGHT_PX,
+  SCROLLBAR_HIT_AREA_WIDTH_PX,
+  SCROLLBAR_THUMB_HIT_WIDTH_PX,
 } from '../constants';
+import gdpsLogo from '../assets/gdps-logo.jpg';
 
 export type { DriveItem };
 
@@ -145,6 +152,149 @@ export const DrivePickerModal: React.FC<DrivePickerModalProps> = ({
   const lastBlurTimeRef = useRef<number | null>(null);
   const expandedFoldersRef = useRef<Record<string, boolean>>({});
   expandedFoldersRef.current = expandedFolders;
+
+  // Custom left scrollbar refs & state
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const scrollContentRef = useRef<HTMLDivElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+  const [scrollMetrics, setScrollMetrics] = useState<{
+    hasOverflow: boolean;
+    thumbHeight: number;
+    thumbTop: number;
+  }>({
+    hasOverflow: false,
+    thumbHeight: SCROLLBAR_THUMB_MIN_HEIGHT_PX,
+    thumbTop: 0,
+  });
+
+  const updateScrollMetrics = useCallback(() => {
+    const el = scrollContainerRef.current;
+    const trackEl = trackRef.current;
+    if (!el) return;
+
+    const scrollHeight = el.scrollHeight;
+    const clientHeight = el.clientHeight;
+    const scrollTop = el.scrollTop;
+    const trackHeight = trackEl ? trackEl.clientHeight : Math.max(0, clientHeight - 24);
+
+    if (scrollHeight <= clientHeight + 1 || trackHeight <= 0) {
+      setScrollMetrics({
+        hasOverflow: false,
+        thumbHeight: SCROLLBAR_THUMB_MIN_HEIGHT_PX,
+        thumbTop: 0,
+      });
+      return;
+    }
+
+    const rawThumbHeight = (clientHeight / scrollHeight) * trackHeight;
+    const thumbHeight = Math.max(
+      SCROLLBAR_THUMB_MIN_HEIGHT_PX,
+      Math.min(trackHeight, rawThumbHeight)
+    );
+    const maxScrollTop = Math.max(1, scrollHeight - clientHeight);
+    const maxThumbTop = Math.max(0, trackHeight - thumbHeight);
+    const thumbTop = Math.min(maxThumbTop, Math.max(0, (scrollTop / maxScrollTop) * maxThumbTop));
+
+    setScrollMetrics({
+      hasOverflow: true,
+      thumbHeight,
+      thumbTop,
+    });
+  }, []);
+
+  // Recompute left scrollbar metrics on resize or content changes
+  useEffect(() => {
+    if (!isOpen) return;
+    const rafId = requestAnimationFrame(updateScrollMetrics);
+    const observer = new ResizeObserver(() => {
+      updateScrollMetrics();
+    });
+    if (scrollContainerRef.current) observer.observe(scrollContainerRef.current);
+    if (scrollContentRef.current) observer.observe(scrollContentRef.current);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      observer.disconnect();
+    };
+  }, [
+    isOpen,
+    activeTab,
+    isLoadingRoot,
+    rootItems,
+    childrenMap,
+    expandedFolders,
+    recentItems,
+    isRootExpanded,
+    isSharedDrivesExpanded,
+    updateScrollMetrics,
+  ]);
+
+  const handleTrackPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const el = scrollContainerRef.current;
+    const trackEl = trackRef.current;
+    if (!el || !trackEl || !scrollMetrics.hasOverflow) return;
+
+    const rect = trackEl.getBoundingClientRect();
+    const clickY = e.clientY - rect.top;
+    const maxThumbTop = Math.max(1, trackEl.clientHeight - scrollMetrics.thumbHeight);
+    const targetThumbTop = Math.min(maxThumbTop, Math.max(0, clickY - scrollMetrics.thumbHeight / 2));
+    const maxScrollTop = el.scrollHeight - el.clientHeight;
+    el.scrollTop = (targetThumbTop / maxThumbTop) * maxScrollTop;
+  };
+
+  const handleThumbPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const el = scrollContainerRef.current;
+    const trackEl = trackRef.current;
+    if (!el || !trackEl) return;
+
+    const startY = e.clientY;
+    const startScrollTop = el.scrollTop;
+    const maxThumbTop = Math.max(1, trackEl.clientHeight - scrollMetrics.thumbHeight);
+    const maxScrollTop = el.scrollHeight - el.clientHeight;
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const deltaY = moveEvent.clientY - startY;
+      el.scrollTop = startScrollTop + (deltaY / maxThumbTop) * maxScrollTop;
+    };
+
+    const onPointerUp = () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+  };
+
+  // Keyboard Escape handler to cancel/close
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (showNewFolderModal) {
+          setShowNewFolderModal(false);
+          setNewFolderName('');
+        } else {
+          onClose();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, showNewFolderModal, onClose]);
+
+  // Prevent outer document/body scrollbars while the full-window picker is open
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isOpen]);
 
   // Intelligent refresh: validates selected folder is not trashed, keeps open subfolders expanded!
   const handleRefresh = useCallback(async () => {
@@ -625,84 +775,91 @@ export const DrivePickerModal: React.FC<DrivePickerModalProps> = ({
   return (
     <div
       dir="rtl"
-      className="fixed inset-0 z-60 bg-black/85 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 md:p-6 overflow-y-auto"
+      className="fixed inset-0 z-60 bg-[#0A0A0C] flex flex-col overflow-hidden"
     >
+      {/* Hide native scrollbars across all engines/devices so no futile right-side scrollbar ever appears */}
+      <style>{`
+        .gdps-hide-scrollbar {
+          scrollbar-width: none;
+          -ms-overflow-style: none;
+        }
+        .gdps-hide-scrollbar::-webkit-scrollbar {
+          display: none;
+          width: 0;
+          height: 0;
+        }
+      `}</style>
+
       <div
         id="drive-picker-modal-container"
-        className="bg-[#0A0A0C] border border-[#27272A] rounded-2xl w-full max-w-[95vw] sm:max-w-2xl md:max-w-3xl lg:max-w-4xl h-[86vh] max-h-[780px] flex flex-col text-right text-white shadow-2xl my-auto"
+        className="bg-[#0A0A0C] w-full h-dvh flex flex-col text-right text-white overflow-hidden"
       >
-        {/* Compact Header */}
-        <div className="flex items-center justify-between border-b border-[#27272A] px-4 py-3 shrink-0">
-          <div className="flex items-center gap-2.5">
-            <FolderOpen className="w-5 h-5 text-[#F7EB33]" />
-            <h2 className="text-base font-bold text-white">
+        {/* Responsive Taller Header: 1 line on desktop (title | centered buttons | logo + X), 2 lines on mobile/narrow */}
+        <div className="border-b border-[#27272A] px-3 sm:px-5 py-3 min-h-[72px] shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2.5 md:grid md:grid-cols-[1fr_auto_1fr]">
+          {/* Right (Start in RTL): Title */}
+          <div className="order-1 flex items-center gap-2.5 min-w-0 max-w-[calc(100%-150px)] md:max-w-full md:justify-self-start">
+            <FolderOpen className="w-5 h-5 text-[#F7EB33] shrink-0" />
+            <h2 className="text-sm sm:text-base font-bold text-white truncate">
               {title || defaultTitle}
             </h2>
           </div>
-          <button
-            onClick={onClose}
-            className="text-zinc-400 hover:text-white p-1.5 rounded-xl hover:bg-[#27272A] transition-colors"
-            aria-label="סגור"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
 
-        {/* View Toggle Tabs */}
-        <div className="px-4 sm:px-6 py-2.5 border-b border-[#27272A] flex items-center justify-between gap-3 shrink-0 bg-[#000000]/40">
-          <div className="flex items-center gap-2 bg-[#18181B] p-1 rounded-xl border border-[#27272A]">
-            <button
-              onClick={() => {
-                setActiveTab('my-drive');
-              }}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
-                activeTab === 'my-drive'
-                  ? 'bg-[#27272A] text-[#F7EB33] shadow-xs'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              <HardDrive className="w-4 h-4" />
-              <span>האחסון שלי</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setActiveTab('recent');
-              }}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
-                activeTab === 'recent'
-                  ? 'bg-[#27272A] text-[#F7EB33] shadow-xs'
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-            >
-              <Clock className="w-4 h-4" />
-              <span>בשימוש לאחרונה</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {/* Create folder button only in write operation */}
-            {isWriteMode && activeTab === 'my-drive' && (
+          {/* Center: View Toggle Tabs + Refresh (no new-folder button here; wraps to 2nd line on mobile/narrow) */}
+          <div className="order-3 w-full md:order-2 md:w-auto md:justify-self-center flex items-center justify-center gap-2 pt-2 border-t border-[#27272A]/60 md:pt-0 md:border-t-0">
+            <div className="flex items-center gap-1.5 bg-[#18181B] p-1 rounded-xl border border-[#27272A]">
               <button
                 onClick={() => {
-                  setNewFolderParent({ id: selectedItem.id, name: selectedItem.name });
-                  setShowNewFolderModal(true);
+                  setActiveTab('my-drive');
                 }}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs sm:text-sm font-semibold text-zinc-300 hover:text-white bg-[#27272A] hover:bg-[#3F3F46] rounded-xl border border-zinc-700 transition-colors"
-                title="צור תיקייה חדשה במיקום הנבחר"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+                  activeTab === 'my-drive'
+                    ? 'bg-[#27272A] text-[#F7EB33] shadow-xs'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
               >
-                <FolderPlus className="w-4 h-4 text-zinc-400" />
-                <span className="hidden sm:inline">+ תיקייה חדשה</span>
+                <HardDrive className="w-4 h-4 shrink-0" />
+                <span>האחסון שלי</span>
               </button>
-            )}
+
+              <button
+                onClick={() => {
+                  setActiveTab('recent');
+                }}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all cursor-pointer ${
+                  activeTab === 'recent'
+                    ? 'bg-[#27272A] text-[#F7EB33] shadow-xs'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                <Clock className="w-4 h-4 shrink-0" />
+                <span>בשימוש לאחרונה</span>
+              </button>
+            </div>
 
             <button
               onClick={handleRefresh}
               disabled={isLoadingRoot}
-              className="p-1.5 text-zinc-400 hover:text-white hover:bg-[#27272A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
+              className="p-2 text-zinc-400 hover:text-white bg-[#18181B] hover:bg-[#27272A] border border-[#27272A] rounded-xl transition-colors disabled:opacity-50 cursor-pointer shrink-0"
               title="רענן רשימה"
             >
               <RefreshCw className={`w-4 h-4 ${isLoadingRoot ? 'animate-spin text-[#F7EB33]' : ''}`} />
+            </button>
+          </div>
+
+          {/* Left Corner (End in RTL): Larger Undistorted Logo + Close X */}
+          <div className="order-2 md:order-3 md:justify-self-end flex items-center gap-2.5 shrink-0">
+            <img
+              src={gdpsLogo}
+              alt="GDPS Logo"
+              className="h-11 sm:h-12 w-auto rounded-xl object-contain border border-[#27272A] shrink-0 select-none"
+            />
+            <button
+              onClick={onClose}
+              className="text-zinc-400 hover:text-white p-2 rounded-xl hover:bg-[#27272A] transition-colors cursor-pointer"
+              aria-label="סגור"
+              title="סגור (Esc)"
+            >
+              <X className="w-5 h-5" />
             </button>
           </div>
         </div>
@@ -715,8 +872,14 @@ export const DrivePickerModal: React.FC<DrivePickerModalProps> = ({
           </div>
         )}
 
-        {/* Main Content Area: Hierarchical Tree or Recent List */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 custom-scrollbar space-y-1">
+        {/* Main Content Area Wrapper with Custom Left Scrollbar */}
+        <div className="relative flex-1 overflow-hidden flex flex-col">
+          <div
+            ref={scrollContainerRef}
+            onScroll={updateScrollMetrics}
+            className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 pl-7 sm:pl-8 gdps-hide-scrollbar"
+          >
+            <div ref={scrollContentRef} className="space-y-1">
           {isLoadingRoot ? (
             <div className="h-full flex flex-col items-center justify-center gap-3 text-zinc-400 py-16">
               <Loader2 className="w-8 h-8 animate-spin text-[#F7EB33]" />
@@ -995,6 +1158,48 @@ export const DrivePickerModal: React.FC<DrivePickerModalProps> = ({
               )}
             </div>
           )}
+            </div>
+          </div>
+
+          {/* Custom Left-Edge Scrollbar: narrow yellow track (half of 1px tree line) + blue handle with min height */}
+          <div
+            ref={trackRef}
+            onPointerDown={handleTrackPointerDown}
+            className={`absolute left-0.5 sm:left-1 top-3 bottom-3 flex justify-center select-none touch-none transition-opacity duration-150 ${
+              scrollMetrics.hasOverflow ? 'opacity-100 cursor-pointer' : 'opacity-0 pointer-events-none'
+            }`}
+            style={{ width: `${SCROLLBAR_HIT_AREA_WIDTH_PX}px` }}
+            aria-hidden="true"
+          >
+            {/* Brand-Yellow Vertical Line (twice as narrow as 1px chevron tree lines) */}
+            <div
+              className="h-full pointer-events-none"
+              style={{
+                width: `${SCROLLBAR_TRACK_WIDTH_PX * 2}px`,
+                transform: `scaleX(${SCROLLBAR_TRACK_WIDTH_PX})`,
+                backgroundColor: COLOR_BRAND_YELLOW,
+              }}
+            />
+
+            {/* Blue Handle with Expanded Horizontal Grab Tolerance Zone */}
+            <div
+              onPointerDown={handleThumbPointerDown}
+              className="absolute left-1/2 -translate-x-1/2 flex justify-center cursor-grab active:cursor-grabbing group/thumb"
+              style={{
+                top: `${scrollMetrics.thumbTop}px`,
+                height: `${scrollMetrics.thumbHeight}px`,
+                width: `${SCROLLBAR_THUMB_HIT_WIDTH_PX}px`,
+              }}
+            >
+              <div
+                className="h-full rounded-full transition-shadow group-hover/thumb:shadow-[0_0_6px_rgba(59,130,246,0.85)]"
+                style={{
+                  width: `${SCROLLBAR_THUMB_WIDTH_PX}px`,
+                  backgroundColor: COLOR_ACTION_BLUE,
+                }}
+              />
+            </div>
+          </div>
         </div>
 
         {/* Modal: Create New Folder Dialog (only when isWriteMode) */}
