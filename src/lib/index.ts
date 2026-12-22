@@ -29,16 +29,5 @@ export type {
   SharedDriveItem,
 } from '../services/googleDriveSheets';
 
-// Authentication service
-export {
-  signInWithGoogle,
-  logoutGoogle,
-  subscribeToAuth,
-} from '../services/googleAuth';
-export type {
-  AuthState,
-  AuthUser,
-} from '../services/googleAuth';
-
 // Design tokens and color palette
 export * from '../constants';

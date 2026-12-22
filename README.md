@@ -14,24 +14,25 @@ A standalone, reusable Google Drive folder browser and file picker component bui
 
 ## Installation in Other Projects
 
-In your caller application's `package.json`, add `gdps` to `"dependencies"` using your private GitHub Personal Access Token (PAT):
+In your caller application's `package.json`, add `gdps` to `"dependencies"`:
 
 ```json
 "dependencies": {
-  "gdps": "git+https://<YOUR_GITHUB_PAT>@github.com/fe6thr-art/GDPS.git"
+  "gdps": "git+https://github.com/fe6thr-art/GDPS.git"
 }
 ```
-
-> **Where to retrieve your GitHub PAT token:**
-> 1. In GitHub, click your profile avatar (top-right) > **Settings**.
-> 2. Scroll to the bottom of the left sidebar > click **Developer settings**.
-> 3. Navigate to **Personal access tokens** > **Tokens (classic)**.
-> 4. Look for the token named **`GDPS-reader-token`** (with `repo` scope).
-> 5. *Note:* If you don't have the string saved, click **Regenerate token**, copy the generated `ghp_...` string, and replace `<YOUR_GITHUB_PAT>` with it.
 
 Then run:
 ```bash
 npm install
+```
+
+### Tailwind CSS v4 Setup
+Because GDPS ships TypeScript/TSX source files inside `node_modules`, Tailwind CSS v4 needs to be told to scan it. In your caller app's global CSS (e.g., `src/index.css`), add this line right after `@import "tailwindcss";`:
+
+```css
+@import "tailwindcss";
+@source "../node_modules/gdps/src";
 ```
 
 ---
@@ -134,11 +135,15 @@ When importing into another project, you can pass this instruction to your AI as
 Please integrate the GDPS Google Drive picker library into our application:
 
 1. In package.json, add to "dependencies":
-   "gdps": "git+https://<YOUR_GITHUB_PAT>@github.com/fe6thr-art/GDPS.git"
+   "gdps": "git+https://github.com/fe6thr-art/GDPS.git"
    Then run npm install.
 
-2. Replace any local Drive picker components by importing directly from 'gdps':
-   import { DrivePickerModal } from 'gdps';
+2. In src/index.css, add this line right after @import "tailwindcss"; so Tailwind v4 scans the imported GDPS modal styles:
+   @source "../node_modules/gdps/src";
 
-3. Remove any obsolete local picker files to keep the project clean.
+3. Replace any local Drive picker components by importing directly from 'gdps':
+   import { DrivePickerModal, SelectedDriverResult } from 'gdps';
+   Pass our app's real Google OAuth accessToken to it, using operation="write" and mode="folder" for saving, and operation="read" and mode="file" for loading.
+
+4. Remove any obsolete local picker files to keep the project clean.
 ```
